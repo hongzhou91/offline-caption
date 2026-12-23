@@ -29,8 +29,6 @@ Windows 可能提示“Windows 已保护你的电脑 / 未知发布者”，因�
 
 四、反馈
 - GitHub Issues：https://github.com/hongzhou91/offline-caption/issues
-- QQ：616844115
-- 微信：HosenAn
-- 添加好友时请说明来意（例如“离线字幕测试”）；不要发送真实他人的对话、未获同意的录音或完整会议录音。
+- 所有问题请在 GitHub Issues 提问，方便公开搜索和留存。
 - 反馈时请提供 Windows 版本、麦克风、距离和环境；只贴必要的一两句话。
 - 不要上传真实他人的对话、未获同意的录音或完整会议录音。

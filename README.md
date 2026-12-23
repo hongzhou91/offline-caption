@@ -106,16 +106,13 @@
 
 欢迎听障人士、家人、老师和开发者试用后反馈。请在 GitHub 的 **Issues** 选择模板：
 
+所有问题请在 GitHub Issues 提问，方便公开搜索、留存和让其他人也看到答案。
+
 - **Bug report / 问题反馈**：安装、启动、麦克风、卡死、崩溃。
 - **Accuracy report / 识别问题**：错字、漏字、切句、延迟。
 - **Feature request / 功能建议**：新场景、新平台、新交互。
 
 当前测试招募帖：[【招募】听障用户测试：Windows 离线字幕 v0.1.0](https://github.com/hongzhou91/offline-caption/issues/1)
-
-也可以直接联系作者（公开联系方式，添加时请说明来意）：
-
-- QQ：616844115
-- 微信：HosenAn
 
 反馈时请尽量提供：
 
