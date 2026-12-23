@@ -11,6 +11,16 @@ transcripts/
 # Local promotion drafts (kept outside the public repo)
 promotion/
 
+# Android build outputs / local config
+android/.gradle/
+android/.kotlin/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/sense-voice/
+android/app/src/main/assets/silero_vad.onnx
+android/app/src/main/assets/test/
+
 # Local test media / screenshots
 tests/*.wav
 tests/*.mp3

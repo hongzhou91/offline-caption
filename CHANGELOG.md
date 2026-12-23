@@ -11,6 +11,7 @@
 - Model download script and development smoke tests.
 - Privacy, security, contribution, support, and issue-template documentation.
 - Windows portable build (PyInstaller onedir) with bundled runtime and models; release zip.
+- Android arm64 APK with bundled SenseVoice/VAD models; saves txt to `Download/离线字幕`.
 
 ### Known issues
 
@@ -20,3 +21,4 @@
 - No speaker diarization; overlapping speech is merged.
 - Accuracy drops with distance, background noise, accents, and domain terms.
 - Not a medical device; not for safety-critical use.
+- Android microphone capture is not yet verified on a physical Huawei device.

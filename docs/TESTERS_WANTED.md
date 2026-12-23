@@ -5,8 +5,9 @@
 ## 下载
 
 - Releases：https://github.com/hongzhou91/offline-caption/releases/tag/v0.1.0
-- 文件：`OfflineCaption-v0.1.0-win64.zip`
-- 解压后双击 `OfflineCaption.exe`；不要只把 exe 拖出来。
+- Windows：`OfflineCaption-v0.1.0-win64.zip`，解压后双击 `OfflineCaption.exe`；不要只把 exe 拖出来。
+- Android / 华为 Mate70：`OfflineCaption-v0.1.0-android-arm64.apk`，允许安装未知来源应用，首次启动授予麦克风权限。识别结果保存到 `下载/离线字幕/`。
+- Android APK 目前使用测试签名，arm64，Android 10+；**麦克风采集需在真机上验证**。
 
 ## 想请你试的场景
 
