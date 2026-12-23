@@ -8,6 +8,9 @@ settings.json
 logs/
 transcripts/
 
+# Local promotion drafts (kept outside the public repo)
+promotion/
+
 # Local test media / screenshots
 tests/*.wav
 tests/*.mp3
