@@ -112,6 +112,11 @@
 
 当前测试招募帖：[【招募】听障用户测试：Windows 离线字幕 v0.1.0](https://github.com/hongzhou91/offline-caption/issues/1)
 
+也可以直接联系作者（公开联系方式，添加时请说明来意）：
+
+- QQ：616844115
+- 微信：HosenAn
+
 反馈时请尽量提供：
 
 - Windows 版本、应用版本；
