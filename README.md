@@ -110,6 +110,8 @@
 - **Accuracy report / 识别问题**：错字、漏字、切句、延迟。
 - **Feature request / 功能建议**：新场景、新平台、新交互。
 
+当前测试招募帖：[【招募】听障用户测试：Windows 离线字幕 v0.1.0](https://github.com/hongzhou91/offline-caption/issues/1)
+
 反馈时请尽量提供：
 
 - Windows 版本、应用版本；
