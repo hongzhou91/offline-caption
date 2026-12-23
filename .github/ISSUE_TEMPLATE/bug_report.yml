@@ -1,0 +1,83 @@
+name: Bug report / 问题反馈
+description: 安装、启动、麦克风、卡死、崩溃等问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈！请勿上传真实他人的对话、姓名、联系方式、身份证号等隐私信息，也不要上传未获同意的录音。
+        需要音频样例时，优先用自己复述的短句或合成音频。
+
+  - type: input
+    id: windows
+    attributes:
+      label: Windows 版本
+      placeholder: "Windows 11 23H2"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 应用版本 / commit
+      placeholder: "v0.1.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: scenario
+    attributes:
+      label: 使用场景
+      options:
+        - 面对面 1~2 米
+        - 会议多人
+        - 电视/视频
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: microphone
+    attributes:
+      label: 麦克风
+      placeholder: "内置麦克风 / 外接型号"
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: "1. 双击 run.bat ...\n2. ..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: 实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 日志（可选）
+      description: "只贴必要的错误行；不要贴完整对话、隐私或未授权录音。"
+      render: text
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我了解字幕可能漏字、错字、延迟，不能用于医疗、报警、驾驶等安全关键场景。
+          required: true
+        - label: 我没有上传他人隐私或未获同意的录音。
+          required: true

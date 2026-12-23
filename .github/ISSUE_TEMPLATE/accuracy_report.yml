@@ -1,0 +1,86 @@
+name: Accuracy report / 识别问题
+description: 错字、漏字、切句、延迟等识别质量问题
+title: "[识别] "
+labels: ["accuracy"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        请只贴必要的一两句话，不要上传完整会议或私人对话。
+        如果必须提供音频，请确认已获得所有人同意，或使用自己复述/合成音频。
+
+  - type: input
+    id: expected
+    attributes:
+      label: 期望文本
+      placeholder: "例如：这个项目预计下周完成。"
+    validations:
+      required: true
+
+  - type: input
+    id: actual
+    attributes:
+      label: 实际识别文本
+      placeholder: "例如：个项目预计下周完成。"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: environment
+    attributes:
+      label: 环境
+      options:
+        - 安静室内
+        - 会议室多人
+        - 电视/视频
+        - 街道/噪声
+        - 其他
+    validations:
+      required: true
+
+  - type: input
+    id: distance
+    attributes:
+      label: 说话人与麦克风距离
+      placeholder: "例如：1 米 / 2 米 / 不确定"
+
+  - type: input
+    id: microphone
+    attributes:
+      label: 麦克风
+      placeholder: "内置 / 外接型号"
+
+  - type: input
+    id: language
+    attributes:
+      label: 语言/口音
+      placeholder: "中文普通话 / 方言 / 中英混合"
+
+  - type: dropdown
+    id: audio_source
+    attributes:
+      label: 音频来源
+      options:
+        - 自己复述
+        - 合成 TTS
+        - 已获同意的录音
+        - 模型自带测试音频
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: 补充说明（可选）
+      description: "例如：语速、是否打断、背景噪声、是否外接麦克风。"
+
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: 确认
+      options:
+        - label: 我了解字幕可能漏字、错字、延迟，不能用于医疗、报警、驾驶等安全关键场景。
+          required: true
+        - label: 我没有上传他人隐私或未获同意的录音。
+          required: true
