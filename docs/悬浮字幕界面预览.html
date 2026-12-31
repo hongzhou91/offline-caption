@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>离线字幕 · 悬浮窗界面预览</title>
+<style>
+  :root { --card:#000; --bar:#111; --text:#fff; --accent:#ffe500; --border:#fff; --btn:#262626; --btn-text:#fff; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:#e8ecf2; font-family:"Microsoft YaHei UI","PingFang SC",sans-serif;
+         display:flex; gap:34px; align-items:flex-start; justify-content:center; padding:28px; flex-wrap:wrap; }
+  .phone { width:390px; height:790px; border-radius:42px; background:#f5f5f5; border:10px solid #1d2026;
+           box-shadow:0 24px 60px rgba(0,0,0,.24); position:relative; overflow:hidden; }
+  .status-bar { height:38px; background:#ededed; display:flex; align-items:center; justify-content:space-between;
+                padding:0 22px; font-size:13px; font-weight:600; color:#111; }
+  .notch { position:absolute; top:8px; left:50%; transform:translateX(-50%); width:100px; height:22px;
+           border-radius:14px; background:#1d2026; }
+  .wechat { background:#ededed; height:calc(100% - 38px); padding:12px 14px; }
+  .nav { display:flex; align-items:center; justify-content:space-between; font-size:17px; font-weight:600; color:#111; margin-bottom:16px; }
+  .chat-row { display:flex; gap:10px; margin:14px 0; align-items:flex-start; }
+  .avatar { width:40px; height:40px; border-radius:6px; background:#6b8e6b; color:#fff; display:flex;
+            align-items:center; justify-content:center; font-size:15px; flex:0 0 auto; }
+  .avatar.me { background:#4a80c8; }
+  .bubble { background:#fff; padding:11px 13px; border-radius:6px; font-size:15px; color:#1a1a1a; max-width:255px; line-height:1.5; }
+  .bubble.me { background:#95ec69; }
+  .hint { position:absolute; bottom:18px; left:0; right:0; text-align:center; font-size:12px; color:#666; }
+  .float { position:absolute; left:14px; top:112px; width:362px; background:var(--card); color:var(--text);
+           border:1px solid var(--border); border-radius:14px; box-shadow:0 10px 30px rgba(0,0,0,.35);
+           cursor:grab; user-select:none; z-index:10; overflow:hidden; }
+  .float:active { cursor:grabbing; }
+  .float .status { font-size:12px; padding:8px 14px 4px; color:var(--accent); }
+  .float .capsule { font-size:22px; font-weight:700; padding:2px 14px 10px; line-height:1.35; }
+  .float .lines { font-size:36px; line-height:1.38; font-weight:600; padding:6px 14px 12px; max-height:420px; overflow:auto; }
+  .float .bar { background:var(--bar); display:flex; gap:6px; padding:6px 8px; }
+  .float .bar button { flex:1; border:0; border-radius:10px; background:var(--btn); color:var(--btn-text);
+                       font-size:15px; font-weight:600; padding:10px 4px; cursor:pointer; font-family:inherit; }
+  .float .bar button:hover { filter:brightness(1.2); }
+  .side { width:360px; }
+  .side h1 { font-size:22px; margin:4px 0 8px; color:#111; }
+  .side p { color:#475569; font-size:14px; line-height:1.7; margin:0 0 18px; }
+  .panel { background:#fff; border-radius:14px; padding:18px; box-shadow:0 6px 24px rgba(0,0,0,.06); margin-bottom:16px; }
+  .panel h2 { font-size:15px; margin:0 0 12px; color:#0f172a; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; }
+  .row:last-child { margin-bottom:0; }
+  .chip { border:1px solid #cbd5e1; background:#f8fafc; color:#334155; border-radius:9px; padding:8px 12px;
+          font-size:13px; cursor:pointer; font-family:inherit; }
+  .chip.active { background:#111827; color:#fff; border-color:#111827; }
+  .note { font-size:12px; color:#64748b; line-height:1.7; }
+  .note code { background:#e2e8f0; padding:1px 5px; border-radius:4px; }
+</style>
+</head>
+<body>
+  <div class="phone">
+    <div class="notch"></div>
+    <div class="status-bar"><span>12:30</span><span>5G ▮▮▮ 92%</span></div>
+    <div class="wechat">
+      <div class="nav"><span>‹ 妈妈</span><span>···</span></div>
+      <div class="chat-row"><div class="avatar">妈</div><div class="bubble">下午三点去医院，记得带上上次的化验单</div></div>
+      <div class="chat-row"><div class="avatar me">我</div><div class="bubble me">好，我拿着</div></div>
+      <div class="chat-row"><div class="avatar">妈</div><div class="bubble">医生刚才说的药名我没听清……</div></div>
+      <div class="hint">模拟微信界面 · 悬浮窗可拖动</div>
+    </div>
+
+    <div class="float" id="float">
+      <div class="status" id="status">● 正在听 · 切换应用也会继续</div>
+      <div class="capsule" id="capsule">医生给开了阿莫西林胶囊，一天三次</div>
+      <div class="lines" id="lines">医生给开了阿莫西林胶囊，一天三次。
+这个药饭后吃，别空腹。
+下次复查是下周三上午。</div>
+      <div class="bar">
+        <button id="btnExpand">收起</button>
+        <button id="btnPause">暂停</button>
+        <button id="btnStop">停止</button>
+        <button id="btnSetting">设置</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="side">
+    <h1>Android 悬浮字幕 · 界面预览</h1>
+    <p>按 <code>FloatingCaptionView.kt</code> 的真实配色、字号与按钮布局渲染。拖动悬浮窗试试，也可切换形态、字号和主题。</p>
+
+    <div class="panel">
+      <h2>形态</h2>
+      <div class="row">
+        <button class="chip active" data-expanded="1">大字卡（默认）</button>
+        <button class="chip" data-expanded="0">细长胶囊</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>字号（展开大字卡）</h2>
+      <div class="row">
+        <button class="chip" data-size="28">28 号</button>
+        <button class="chip active" data-size="36">36 号（推荐）</button>
+        <button class="chip" data-size="48">48 号（特大）</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>配色主题</h2>
+      <div class="row">
+        <button class="chip active" data-theme="high_contrast">高对比黑白</button>
+        <button class="chip" data-theme="dark">深色</button>
+        <button class="chip" data-theme="warm">暖色护眼</button>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>对应真实代码</h2>
+      <div class="note">
+        悬浮窗由前台服务 <code>CaptionService</code> 创建，切到微信/桌面/锁屏不断；
+        麦克风被抢占或 5 秒无数据会自动重连。<br>
+        界面不重复显示逐句时间戳，txt 仍保留 <code>[HH:MM:SS]</code>。<br>
+        本页为 HTML 预览，不是 APK 实机截图；安装包由 GitHub Actions 云端构建。
+      </div>
+    </div>
+  </div>
+
+<script>
+const themes = {
+  high_contrast: { card:"#000000", bar:"#111111", text:"#ffffff", accent:"#ffe500", border:"#ffffff", btn:"#262626", btnText:"#ffffff" },
+  dark:          { card:"#0b1220", bar:"#1f2937", text:"#f8fafc", accent:"#22c55e", border:"#334155", btn:"#334155", btnText:"#e2e8f0" },
+  warm:          { card:"#fdf6e3", bar:"#f5e6c8", text:"#1f2937", accent:"#b45309", border:"#d6c39b", btn:"#ead9b4", btnText:"#1f2937" }
+};
+const state = { expanded:true, size:36, theme:"high_contrast", paused:false };
+const $ = id => document.getElementById(id);
+const floatEl = $("float");
+
+function apply() {
+  const t = themes[state.theme];
+  const root = document.documentElement.style;
+  root.setProperty("--card", t.card); root.setProperty("--bar", t.bar);
+  root.setProperty("--text", t.text); root.setProperty("--accent", t.accent);
+  root.setProperty("--border", t.border); root.setProperty("--btn", t.btn);
+  root.setProperty("--btn-text", t.btnText);
+  $("capsule").style.display = state.expanded ? "none" : "block";
+  $("lines").style.display = state.expanded ? "block" : "none";
+  $("lines").style.fontSize = state.size + "px";
+  $("btnExpand").textContent = state.expanded ? "收起" : "展开";
+  $("btnPause").textContent = state.paused ? "继续" : "暂停";
+  $("status").textContent = state.paused ? "○ 已暂停 · 点继续恢复" : "● 正在听 · 切换应用也会继续";
+  $("status").style.color = state.paused ? t.btnText : t.accent;
+}
+
+$("btnExpand").onclick = () => { state.expanded = !state.expanded; apply(); };
+$("btnPause").onclick = () => { state.paused = !state.paused; apply(); };
+$("btnStop").onclick = () => { $("status").textContent = "○ 已停止 · 字幕已保存到 txt"; };
+$("btnSetting").onclick = () => { document.querySelector(".side").scrollIntoView({behavior:"smooth"}); };
+
+document.querySelectorAll("[data-expanded]").forEach(b => b.onclick = () => {
+  state.expanded = b.dataset.expanded === "1";
+  document.querySelectorAll("[data-expanded]").forEach(x => x.classList.toggle("active", x === b));
+  apply();
+});
+document.querySelectorAll("[data-size]").forEach(b => b.onclick = () => {
+  state.size = +b.dataset.size;
+  document.querySelectorAll("[data-size]").forEach(x => x.classList.toggle("active", x === b));
+  apply();
+});
+document.querySelectorAll("[data-theme]").forEach(b => b.onclick = () => {
+  state.theme = b.dataset.theme;
+  document.querySelectorAll("[data-theme]").forEach(x => x.classList.toggle("active", x === b));
+  apply();
+});
+
+let dragging = false, sx = 0, sy = 0, ox = 0, oy = 0;
+floatEl.addEventListener("pointerdown", e => {
+  if (e.target.tagName === "BUTTON") return;
+  dragging = true; sx = e.clientX; sy = e.clientY;
+  const r = floatEl.getBoundingClientRect(), p = floatEl.parentElement.getBoundingClientRect();
+  ox = r.left - p.left; oy = r.top - p.top;
+  floatEl.setPointerCapture(e.pointerId);
+});
+floatEl.addEventListener("pointermove", e => {
+  if (!dragging) return;
+  const p = floatEl.parentElement.getBoundingClientRect();
+  const x = Math.max(0, Math.min(p.width - floatEl.offsetWidth, ox + e.clientX - sx));
+  const y = Math.max(38, Math.min(p.height - 90, oy + e.clientY - sy));
+  floatEl.style.left = x + "px"; floatEl.style.top = y + "px";
+});
+floatEl.addEventListener("pointerup", () => dragging = false);
+apply();
+</script>
+</body>
+</html>
