@@ -20,11 +20,22 @@ android {
         }
     }
 
+    signingConfigs {
+        create("test") {
+            // Early test builds use the developer debug key. Replace this
+            // with a real release keystore before a stable public release.
+            storeFile = file(
+                System.getProperty("user.home") + "/.android/debug.keystore"
+            )
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
-            // Early test builds use the local debug key. Replace with a real
-            // release keystore before a stable public release.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("test")
             isMinifyEnabled = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
