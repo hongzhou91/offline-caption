@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.2.0] - 2026-12-31
+
+### Added
+
+- Android floating caption overlay with a foreground service.
+- Background microphone capture while switching apps; auto-reconnect when the mic is busy.
+- Draggable overlay, collapsed/expanded layouts, font sizes, themes, and line-count settings.
+- Windows profile/presets, personal replacement rules, and stream guard improvements.
+- GitHub Actions workflow to build and publish the floating Android APK.
+
+### Known issues
+
+- Floating overlay and real-device background behavior are not yet verified on a physical Huawei phone.
+- The APK still uses the test/debug signing key.
+
 ## [0.1.0] - 2026-12-23
 
 ### Added
