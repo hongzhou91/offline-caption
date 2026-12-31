@@ -2,11 +2,14 @@
 
 本机离线语音转字幕：麦克风采集 -> Silero VAD 切句 -> SenseVoice 中文识别
 -> 实时显示 -> 追加保存为 UTF-8 txt。运行时不联网。
+
+支持个性化档案：标准 / 长辈模式一键切换、字号与主题定制、多档案、
+配置包离线导入导出（子女代配），均只存本机。
 """
 
 from __future__ import annotations
 
-import json
+import copy
 import logging
 import os
 import queue
@@ -21,6 +24,20 @@ import sherpa_onnx
 import sounddevice as sd
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+
+from profile import (
+    FONT_PRESETS,
+    MODE_PRESETS,
+    THEME_COLORS,
+    THEMES,
+    ProfileStore,
+    apply_mode,
+    apply_replacements,
+    default_profile,
+    parse_replacements,
+    sanitize_profile,
+)
+from stream_guard import StreamGuard
 
 
 APP_NAME = "离线字幕"
@@ -43,15 +60,6 @@ LOG_DIR = ROOT / "logs"
 SAMPLE_RATE = 16000
 BLOCKSIZE = 512
 
-BG = "#0b1220"
-PANEL = "#111827"
-CARD = "#1f2937"
-TEXT = "#f8fafc"
-MUTED = "#94a3b8"
-ACCENT = "#22c55e"
-ACCENT_DARK = "#15803d"
-DANGER = "#ef4444"
-WARNING = "#f59e0b"
 FONT_UI = "Microsoft YaHei UI"
 
 END_PUNCT = "。！？!?….,，;；:："
@@ -76,7 +84,7 @@ def _make_recognizer() -> sherpa_onnx.OfflineRecognizer:
     )
 
 
-def _make_vad() -> sherpa_onnx.VoiceActivityDetector:
+def _make_vad(silence: float = 0.35, max_speech: float = 8.0) -> sherpa_onnx.VoiceActivityDetector:
     config = sherpa_onnx.VadModelConfig()
     config.sample_rate = SAMPLE_RATE
     config.num_threads = 1
@@ -84,9 +92,9 @@ def _make_vad() -> sherpa_onnx.VoiceActivityDetector:
     config.debug = False
     config.silero_vad.model = str(VAD_PATH)
     config.silero_vad.threshold = 0.5
-    config.silero_vad.min_silence_duration = 0.35
+    config.silero_vad.min_silence_duration = silence
     config.silero_vad.min_speech_duration = 0.25
-    config.silero_vad.max_speech_duration = 8.0
+    config.silero_vad.max_speech_duration = max_speech
     config.silero_vad.window_size = BLOCKSIZE
     if not config.validate():
         raise RuntimeError("VAD 配置无效")
@@ -97,7 +105,6 @@ class CaptionApp(tk.Tk):
     def __init__(self) -> None:
         super().__init__()
         self.title(APP_NAME)
-        self.configure(bg=BG)
         self.geometry("1120x800")
         self.minsize(920, 640)
 
@@ -109,9 +116,13 @@ class CaptionApp(tk.Tk):
             format="%(asctime)s %(levelname)s %(message)s",
         )
 
-        self.settings: dict = {}
-        self.transcript_dir = DEFAULT_TRANSCRIPT_DIR
-        self._load_settings()
+        self.store = ProfileStore(SETTINGS_PATH)
+        self.settings: dict = self.store.load()
+        self.profile: dict = self.store.active(self.settings)
+        self.colors: dict = THEME_COLORS[self.profile["theme"]]
+        self.font_size: int = self.profile["font_size"]
+        self.transcript_dir = self._resolve_transcript_dir()
+        self.configure(bg=self.colors["bg"])
 
         self.recognizer: sherpa_onnx.OfflineRecognizer | None = None
         self.vad: sherpa_onnx.VoiceActivityDetector | None = None
@@ -121,6 +132,7 @@ class CaptionApp(tk.Tk):
 
         self.stream: sd.InputStream | None = None
         self.worker: threading.Thread | None = None
+        self.watchdog: threading.Thread | None = None
         self.audio_queue: queue.Queue = queue.Queue()
         self.event_queue: queue.Queue = queue.Queue()
 
@@ -130,6 +142,7 @@ class CaptionApp(tk.Tk):
         self.session_file_handle = None
         self.segment_count = 0
         self.current_level = 0.0
+        self.last_audio_time = 0.0
         self.speech_active = False
         self._partial_active = False
         self._last_partial_time = 0.0
@@ -146,6 +159,8 @@ class CaptionApp(tk.Tk):
                 self._stop_after = None
 
         self._build_ui()
+        self._refresh_profile_ui()
+        self._apply_profile()
         self._populate_devices()
         self._center_window()
         self.after(80, self._poll_events)
@@ -153,70 +168,9 @@ class CaptionApp(tk.Tk):
 
     # ------------------------------------------------------------------ UI
     def _build_ui(self) -> None:
-        header = tk.Frame(self, bg=BG)
-        header.pack(fill="x", padx=26, pady=(22, 10))
-
-        title_box = tk.Frame(header, bg=BG)
-        title_box.pack(side="left")
-        tk.Label(
-            title_box,
-            text="离线字幕",
-            bg=BG,
-            fg=TEXT,
-            font=(FONT_UI, 27, "bold"),
-        ).pack(anchor="w")
-        tk.Label(
-            title_box,
-            text="本机离线 · 中文语音识别 · 不上传",
-            bg=BG,
-            fg=MUTED,
-            font=(FONT_UI, 10),
-        ).pack(anchor="w", pady=(2, 0))
-
-        self.status_var = tk.StringVar(value="正在加载离线模型…")
-        self.status_label = tk.Label(
-            header,
-            textvariable=self.status_var,
-            bg=CARD,
-            fg=WARNING,
-            font=(FONT_UI, 10),
-            padx=14,
-            pady=7,
-        )
-        self.status_label.pack(side="right", anchor="e")
-
-        toolbar = tk.Frame(self, bg=BG)
-        toolbar.pack(fill="x", padx=26, pady=(2, 8))
-
-        self.start_button = self._button(
-            toolbar, "开始字幕", self._start_session, bg=ACCENT, fg="#052e16"
-        )
-        self.start_button.pack(side="left", padx=(0, 8))
-        self.start_button.configure(state="disabled")
-
-        self.stop_button = self._button(
-            toolbar, "停止", self._stop_session, bg="#374151", fg="#fca5a5"
-        )
-        self.stop_button.pack(side="left", padx=(0, 8))
-        self.stop_button.configure(state="disabled")
-
-        self.clear_button = self._button(
-            toolbar, "清空", self._clear_display, bg="#1f2937", fg="#e5e7eb"
-        )
-        self.clear_button.pack(side="left", padx=(0, 8))
-
-        self.open_button = self._button(
-            toolbar,
-            "打开保存文件夹",
-            self._open_folder,
-            bg="#1f2937",
-            fg="#e5e7eb",
-        )
-        self.open_button.pack(side="left", padx=(0, 16))
-
-        tk.Label(
-            toolbar, text="麦克风", bg=BG, fg=MUTED, font=(FONT_UI, 10)
-        ).pack(side="left", padx=(0, 6))
+        self._font_roles: dict[tk.Misc, str] = {}
+        self._button_roles: dict[tk.Button, str] = {}
+        c = self.colors
 
         style = ttk.Style(self)
         try:
@@ -224,44 +178,143 @@ class CaptionApp(tk.Tk):
         except tk.TclError:
             pass
         style.configure(
-            "Dark.TCombobox",
-            fieldbackground=CARD,
-            background=CARD,
-            foreground=TEXT,
-            arrowcolor=TEXT,
-            bordercolor=CARD,
-            lightcolor=CARD,
-            darkcolor=CARD,
+            "Caption.TCombobox",
+            fieldbackground=c["card"],
+            background=c["card"],
+            foreground=c["text"],
+            arrowcolor=c["text"],
+            bordercolor=c["card"],
+            lightcolor=c["card"],
+            darkcolor=c["card"],
         )
         style.map(
-            "Dark.TCombobox",
-            fieldbackground=[("readonly", CARD)],
-            foreground=[("readonly", TEXT)],
-            selectbackground=[("readonly", CARD)],
-            selectforeground=[("readonly", TEXT)],
+            "Caption.TCombobox",
+            fieldbackground=[("readonly", c["card"])],
+            foreground=[("readonly", c["text"])],
+            selectbackground=[("readonly", c["card"])],
+            selectforeground=[("readonly", c["text"])],
         )
+        style.configure(
+            "Caption.Vertical.TScrollbar",
+            background=c["card"],
+            troughcolor=c["bg"],
+            bordercolor=c["bg"],
+            arrowcolor=c["muted"],
+            darkcolor=c["card"],
+            lightcolor=c["card"],
+        )
+
+        header = tk.Frame(self, bg=c["bg"])
+        header.pack(fill="x", padx=26, pady=(18, 10))
+
+        title_box = tk.Frame(header, bg=c["bg"])
+        title_box.pack(side="left")
+        self._register(
+            tk.Label(title_box, text="离线字幕", bg=c["bg"], fg=c["text"]), "title"
+        ).pack(anchor="w")
+        self._register(
+            tk.Label(
+                title_box,
+                text="本机离线 · 中文语音识别 · 不上传",
+                bg=c["bg"],
+                fg=c["muted"],
+            ),
+            "small",
+        ).pack(anchor="w", pady=(2, 0))
+
+        self.status_var = tk.StringVar(value="正在加载离线模型…")
+        self.status_label = self._register(
+            tk.Label(
+                header,
+                textvariable=self.status_var,
+                bg=c["card"],
+                fg=c["warning"],
+                padx=14,
+                pady=7,
+            ),
+            "small",
+        )
+        self.status_label.pack(side="right", anchor="e", padx=(8, 0))
+
+        self.mode_button = self._button(
+            header, "长辈模式", self._toggle_mode, role="normal"
+        )
+        self.mode_button.pack(side="right", padx=(8, 0))
+        self.settings_button = self._button(
+            header, "个性化设置", self._open_settings, role="normal"
+        )
+        self.settings_button.pack(side="right", padx=(8, 0))
+
+        toolbar = tk.Frame(self, bg=c["bg"])
+        toolbar.pack(fill="x", padx=26, pady=(2, 8))
+
+        self.start_button = self._button(
+            toolbar, "开始字幕", self._start_session, role="start"
+        )
+        self.start_button.pack(side="left", padx=(0, 8))
+        self.start_button.configure(state="disabled")
+
+        self.stop_button = self._button(
+            toolbar, "停止", self._stop_session, role="stop"
+        )
+        self.stop_button.pack(side="left", padx=(0, 8))
+        self.stop_button.configure(state="disabled")
+
+        self.extra_tools = tk.Frame(toolbar, bg=c["bg"])
+        self.extra_tools.pack(side="left", fill="x", expand=True)
+
+        self.clear_button = self._button(
+            self.extra_tools, "清空", self._clear_display, role="normal"
+        )
+        self.clear_button.pack(side="left", padx=(8, 0))
+
+        self.open_button = self._button(
+            self.extra_tools, "打开保存文件夹", self._open_folder, role="normal"
+        )
+        self.open_button.pack(side="left", padx=(8, 12))
+
+        self.device_label = self._register(
+            tk.Label(self.extra_tools, text="麦克风", bg=c["bg"], fg=c["muted"]),
+            "small",
+        )
+        self.device_label.pack(side="left", padx=(0, 6))
+
         self.device_var = tk.StringVar()
         self.device_combobox = ttk.Combobox(
-            toolbar,
+            self.extra_tools,
             textvariable=self.device_var,
             state="readonly",
-            style="Dark.TCombobox",
-            width=42,
-            font=(FONT_UI, 10),
+            style="Caption.TCombobox",
+            width=32,
         )
         self.device_combobox.pack(side="left")
         self.device_combobox.bind("<<ComboboxSelected>>", self._on_device_selected)
 
-        text_frame = tk.Frame(self, bg=BG)
+        self.profile_label = self._register(
+            tk.Label(self.extra_tools, text="档案", bg=c["bg"], fg=c["muted"]),
+            "small",
+        )
+        self.profile_label.pack(side="left", padx=(12, 6))
+        self.profile_var = tk.StringVar()
+        self.profile_combobox = ttk.Combobox(
+            self.extra_tools,
+            textvariable=self.profile_var,
+            state="readonly",
+            style="Caption.TCombobox",
+            width=14,
+        )
+        self.profile_combobox.pack(side="left")
+        self.profile_combobox.bind("<<ComboboxSelected>>", self._on_profile_selected)
+
+        text_frame = tk.Frame(self, bg=c["bg"])
         text_frame.pack(fill="both", expand=True, padx=26, pady=(6, 4))
 
         self.text = tk.Text(
             text_frame,
-            bg="#070d18",
-            fg=TEXT,
-            insertbackground=TEXT,
+            bg=c["text_box"],
+            fg=c["text"],
+            insertbackground=c["text"],
             wrap="char",
-            font=(FONT_UI, 19),
             padx=22,
             pady=18,
             spacing1=4,
@@ -273,85 +326,70 @@ class CaptionApp(tk.Tk):
             height=10,
             width=80,
         )
-        self.text.tag_configure("time", foreground="#64748b", font=(FONT_UI, 12))
-        self.text.tag_configure("body", foreground=TEXT, font=(FONT_UI, 19))
-        self.text.tag_configure("system", foreground="#cbd5e1", font=(FONT_UI, 14))
-
-        style.configure(
-            "Dark.Vertical.TScrollbar",
-            background="#374151",
-            troughcolor=BG,
-            bordercolor=BG,
-            arrowcolor=MUTED,
-            darkcolor="#374151",
-            lightcolor="#374151",
-        )
         scrollbar = ttk.Scrollbar(
             text_frame,
             command=self.text.yview,
             orient="vertical",
-            style="Dark.Vertical.TScrollbar",
+            style="Caption.Vertical.TScrollbar",
         )
         self.text.configure(yscrollcommand=scrollbar.set)
         scrollbar.pack(side="right", fill="y")
         self.text.pack(side="left", fill="both", expand=True)
 
         self.partial_var = tk.StringVar(value="")
-        self.partial_label = tk.Label(
-            self,
-            textvariable=self.partial_var,
-            bg=BG,
-            fg=MUTED,
-            font=(FONT_UI, 15),
-            anchor="w",
-            justify="left",
-            wraplength=1040,
+        self.partial_label = self._register(
+            tk.Label(
+                self,
+                textvariable=self.partial_var,
+                bg=c["bg"],
+                fg=c["muted"],
+                anchor="w",
+                justify="left",
+                wraplength=1040,
+            ),
+            "partial",
         )
         self.partial_label.pack(fill="x", padx=26, pady=(0, 2))
 
-        bottom = tk.Frame(self, bg=BG)
+        bottom = tk.Frame(self, bg=c["bg"])
         bottom.pack(fill="x", padx=26, pady=(0, 18))
 
         self.level_canvas = tk.Canvas(
             bottom,
             width=180,
             height=16,
-            bg=CARD,
+            bg=c["card"],
             highlightthickness=0,
             bd=0,
         )
         self.level_canvas.pack(side="left")
         self.level_bar = self.level_canvas.create_rectangle(
-            0, 0, 0, 16, fill=ACCENT, width=0
+            0, 0, 0, 16, fill=c["accent"], width=0
         )
 
         self.speech_var = tk.StringVar(value="○ 待机")
-        self.speech_label = tk.Label(
-            bottom,
-            textvariable=self.speech_var,
-            bg=BG,
-            fg=MUTED,
-            font=(FONT_UI, 10),
+        self.speech_label = self._register(
+            tk.Label(bottom, textvariable=self.speech_var, bg=c["bg"], fg=c["muted"]),
+            "small",
         )
         self.speech_label.pack(side="left", padx=(12, 18))
 
         self.count_var = tk.StringVar(value="0 段")
-        tk.Label(
-            bottom,
-            textvariable=self.count_var,
-            bg=BG,
-            fg=MUTED,
-            font=(FONT_UI, 10),
+        self._register(
+            tk.Label(bottom, textvariable=self.count_var, bg=c["bg"], fg=c["muted"]),
+            "small",
         ).pack(side="left")
 
         self.file_var = tk.StringVar(value="未开始")
-        tk.Label(
-            bottom,
-            textvariable=self.file_var,
-            bg=BG,
-            fg=MUTED,
-            font=(FONT_UI, 10),
-            anchor="e",
+        self._register(
+            tk.Label(
+                bottom,
+                textvariable=self.file_var,
+                bg=c["bg"],
+                fg=c["muted"],
+                anchor="e",
+            ),
+            "small",
         ).pack(side="right")
 
         menu = tk.Menu(self)
@@ -359,26 +397,35 @@ class CaptionApp(tk.Tk):
         file_menu.add_command(label="选择保存文件夹…", command=self._choose_folder)
         file_menu.add_command(label="打开保存文件夹", command=self._open_folder)
         file_menu.add_separator()
+        file_menu.add_command(label="导出当前档案…", command=self._export_profile)
+        file_menu.add_command(label="导入配置包…", command=self._import_profile)
+        file_menu.add_separator()
         file_menu.add_command(label="退出", command=self._on_close)
         menu.add_cascade(label="文件", menu=file_menu)
+
+        profile_menu = tk.Menu(menu, tearoff=0)
+        profile_menu.add_command(label="个性化设置…", command=self._open_settings)
+        profile_menu.add_command(label="切换标准 / 长辈模式", command=self._toggle_mode)
+        menu.add_cascade(label="个性化", menu=profile_menu)
+
         help_menu = tk.Menu(menu, tearoff=0)
         help_menu.add_command(label="使用说明", command=self._show_help)
         menu.add_cascade(label="帮助", menu=help_menu)
         self.config(menu=menu)
 
+        self._apply_theme()
         self._show_placeholder()
 
-    def _button(self, parent, text, command, bg, fg):
-        return tk.Button(
+    def _register(self, widget: tk.Misc, role: str) -> tk.Misc:
+        self._font_roles[widget] = role
+        return widget
+
+    def _button(self, parent, text, command, role: str = "normal"):
+        btn = tk.Button(
             parent,
             text=text,
             command=command,
-            bg=bg,
-            fg=fg,
-            activebackground=ACCENT_DARK if bg == ACCENT else "#334155",
-            activeforeground=fg,
             disabledforeground="#6b7280",
-            font=(FONT_UI, 11, "bold"),
             padx=16,
             pady=8,
             bd=0,
@@ -386,12 +433,111 @@ class CaptionApp(tk.Tk):
             highlightthickness=0,
             cursor="hand2",
         )
+        self._button_roles[btn] = role
+        self._font_roles[btn] = "ui"
+        return btn
+
+    def _font_sizes(self) -> dict[str, int]:
+        base = self.font_size
+        return {
+            "title": max(18, int(base * 0.75)),
+            "body": base,
+            "partial": max(13, int(base * 0.72)),
+            "ui": max(11, int(base * 0.46)),
+            "time": max(11, int(base * 0.55)),
+            "system": max(13, int(base * 0.72)),
+            "small": max(10, int(base * 0.42)),
+        }
+
+    def _apply_theme(self) -> None:
+        """把当前档案的主题与字号应用到全部控件。"""
+        c = self.colors
+        sizes = self._font_sizes()
+        self.configure(bg=c["bg"])
+        self.text.configure(
+            bg=c["text_box"],
+            fg=c["text"],
+            insertbackground=c["text"],
+            highlightbackground=c["bg"],
+        )
+        self.text.tag_configure("time", foreground=c["time"], font=(FONT_UI, sizes["time"]))
+        self.text.tag_configure("body", foreground=c["text"], font=(FONT_UI, sizes["body"]))
+        self.text.tag_configure(
+            "system", foreground=c["system"], font=(FONT_UI, sizes["system"])
+        )
+
+        style = ttk.Style(self)
+        style.configure(
+            "Caption.TCombobox",
+            fieldbackground=c["card"],
+            background=c["card"],
+            foreground=c["text"],
+            arrowcolor=c["text"],
+            bordercolor=c["card"],
+            lightcolor=c["card"],
+            darkcolor=c["card"],
+        )
+        style.map(
+            "Caption.TCombobox",
+            fieldbackground=[("readonly", c["card"])],
+            foreground=[("readonly", c["text"])],
+            selectbackground=[("readonly", c["card"])],
+            selectforeground=[("readonly", c["text"])],
+        )
+        style.configure(
+            "Caption.Vertical.TScrollbar",
+            background=c["card"],
+            troughcolor=c["bg"],
+            bordercolor=c["bg"],
+            arrowcolor=c["muted"],
+            darkcolor=c["card"],
+            lightcolor=c["card"],
+        )
+        for widget in self._iter_widgets(self):
+            cls = widget.winfo_class()
+            role = self._font_roles.get(widget)
+            if role:
+                weight = "bold" if role in ("title", "ui") else "normal"
+                try:
+                    widget.configure(font=(FONT_UI, sizes[role], weight))
+                except tk.TclError:
+                    pass
+            if cls == "Frame":
+                widget.configure(bg=c["bg"])
+            elif cls == "Label":
+                widget.configure(bg=c["card"] if widget is self.status_label else c["bg"])
+                if widget is not self.status_label:
+                    widget.configure(fg=c["muted"])
+            elif cls == "TCombobox":
+                widget.configure(font=(FONT_UI, sizes["ui"]))
+            elif cls == "Button":
+                btn_role = self._button_roles.get(widget, "normal")
+                if btn_role == "start":
+                    bg, fg, active = c["accent"], c["accent_text"], c["accent_dark"]
+                elif btn_role == "stop":
+                    bg, fg, active = c["button"], c["stop_text"], c["card"]
+                else:
+                    bg, fg, active = c["button"], c["button_text"], c["card"]
+                widget.configure(bg=bg, fg=fg, activebackground=active, activeforeground=fg)
+            elif cls == "Canvas":
+                widget.configure(bg=c["card"])
+                self.level_canvas.itemconfigure(self.level_bar, fill=c["accent"])
+
+    @staticmethod
+    def _iter_widgets(parent: tk.Misc):
+        for child in parent.winfo_children():
+            yield child
+            if not isinstance(child, tk.Toplevel):
+                yield from CaptionApp._iter_widgets(child)
 
     def _center_window(self) -> None:
         self.update_idletasks()
-        width, height = 1120, 800
-        x = max(0, (self.winfo_screenwidth() - width) // 2)
-        y = max(0, (self.winfo_screenheight() - height) // 2)
+        elder = self.profile["mode"] == "elder"
+        width, height = (1280, 860) if elder else (1120, 800)
+        screen_w, screen_h = self.winfo_screenwidth(), self.winfo_screenheight()
+        width, height = min(width, screen_w), min(height, screen_h)
+        x = max(0, (screen_w - width) // 2)
+        y = max(0, (screen_h - height) // 2)
         self.geometry(f"{width}x{height}+{x}+{y}")
 
     def _show_placeholder(self) -> None:
@@ -461,7 +607,7 @@ class CaptionApp(tk.Tk):
             self.start_button.configure(state="disabled")
             return
 
-        preferred = self.settings.get("device")
+        preferred = self.profile.get("device")
         selected = next(
             (label for index, label in self.devices if index == preferred), None
         )
@@ -488,7 +634,7 @@ class CaptionApp(tk.Tk):
             (index for index, item in self.devices if item == label), None
         )
         if self.input_device is not None:
-            self.settings["device"] = self.input_device
+            self.profile["device"] = self.input_device
             self._save_settings()
         self._refresh_start_state()
 
@@ -501,37 +647,80 @@ class CaptionApp(tk.Tk):
             self.start_button.configure(state="disabled")
 
     # ------------------------------------------------------------- settings
-    def _load_settings(self) -> None:
+    def _resolve_transcript_dir(self) -> Path:
+        saved = self.profile.get("transcript_dir", "")
+        path = Path(saved) if saved else DEFAULT_TRANSCRIPT_DIR
         try:
-            if SETTINGS_PATH.exists():
-                data = json.loads(SETTINGS_PATH.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    self.settings = data
+            path.mkdir(parents=True, exist_ok=True)
+            return path
         except Exception:
-            logging.exception("Failed to load settings")
-            self.settings = {}
-
-        saved_dir = self.settings.get("transcript_dir")
-        if saved_dir:
-            path = Path(saved_dir)
-            try:
-                path.mkdir(parents=True, exist_ok=True)
-                self.transcript_dir = path
-            except Exception:
-                logging.exception("Failed to use saved transcript dir")
+            logging.exception("Failed to use saved transcript dir")
+            return DEFAULT_TRANSCRIPT_DIR
 
     def _save_settings(self) -> None:
         try:
-            data = {
-                "transcript_dir": str(self.transcript_dir),
-                "device": self.input_device,
-            }
-            SETTINGS_PATH.write_text(
-                json.dumps(data, ensure_ascii=False, indent=2),
-                encoding="utf-8",
-            )
+            self.store.save(self.settings)
         except Exception:
             logging.exception("Failed to save settings")
+
+    def _apply_profile(self) -> None:
+        """把当前档案的模式、字号、主题、置顶与保存目录应用到界面。"""
+        self.profile = self.store.active(self.settings)
+        self.colors = THEME_COLORS[self.profile["theme"]]
+        self.font_size = self.profile["font_size"]
+        self.transcript_dir = self._resolve_transcript_dir()
+        self.profile["transcript_dir"] = str(self.transcript_dir)
+        self.attributes("-topmost", bool(self.profile["always_on_top"]))
+
+        elder = self.profile["mode"] == "elder"
+        if elder:
+            self.extra_tools.pack_forget()
+            self.mode_button.configure(text="标准模式")
+        else:
+            self.extra_tools.pack(side="left", fill="x", expand=True)
+            self.mode_button.configure(text="长辈模式")
+        if self.profile["show_partial"]:
+            self.partial_label.pack(fill="x", padx=26, pady=(0, 2))
+        else:
+            self.partial_label.pack_forget()
+            self.partial_var.set("")
+        self._apply_theme()
+        self.status_label.configure(
+            fg=self.colors["accent"] if self.model_ready else self.colors["warning"]
+        )
+        self._save_settings()
+
+    def _refresh_profile_ui(self) -> None:
+        names = list(self.settings["profiles"].keys())
+        self.profile_var.configure(values=names)
+        self.profile_var.set(self.settings["active_profile"])
+
+    def _on_profile_selected(self, _event=None) -> None:
+        name = self.profile_var.get()
+        if name == self.settings["active_profile"]:
+            return
+        if self.running:
+            messagebox.showinfo(APP_NAME, "请先停止字幕，再切换档案。")
+            self.profile_var.set(self.settings["active_profile"])
+            return
+        if not self.store.switch(self.settings, name):
+            return
+        self._save_settings()
+        self._apply_profile()
+        self._populate_devices()
+        self._center_window()
+        logging.info("Profile switched to %s", name)
+
+    def _toggle_mode(self) -> None:
+        if self.running:
+            messagebox.showinfo(APP_NAME, "请先停止字幕，再切换模式。")
+            return
+        target = "standard" if self.profile["mode"] == "elder" else "elder"
+        self.profile = apply_mode(self.profile, target)
+        self.settings["profiles"][self.settings["active_profile"]] = self.profile
+        self._apply_profile()
+        self._center_window()
+        logging.info("Mode switched to %s", target)
 
     # ---------------------------------------------------------------- model
     def _load_model_async(self) -> None:
@@ -590,16 +779,20 @@ class CaptionApp(tk.Tk):
         self.segment_count = 0
         self.count_var.set("0 段")
         self.current_level = 0.0
+        self.last_audio_time = 0.0
         self.speech_active = False
         self.speech_var.set("○ 正在听")
-        self.speech_label.configure(fg=ACCENT)
+        self.speech_label.configure(fg=self.colors["accent"])
         self._partial_active = False
         self._last_partial_time = 0.0
         self._speech_samples = 0
         self.audio_queue = queue.Queue()
 
         try:
-            self.vad = _make_vad()
+            self.vad = _make_vad(
+                self.profile["vad_silence"],
+                max(8.0, self.profile["max_segment_seconds"] + 2.0),
+            )
         except Exception as exc:
             logging.exception("Failed to create VAD")
             self._close_session_file(footer="VAD 初始化失败")
@@ -607,24 +800,17 @@ class CaptionApp(tk.Tk):
             self.session_file = None
             return
 
-        try:
-            self.stream = sd.InputStream(
-                samplerate=SAMPLE_RATE,
-                channels=1,
-                dtype="float32",
-                blocksize=BLOCKSIZE,
-                callback=self._audio_callback,
-                device=self.input_device,
-            )
-            self.stream.start()
-        except Exception as exc:
-            logging.exception("Failed to open microphone")
+        error = self._open_stream()
+        if error is not None:
+            logging.error("Failed to open microphone: %s", error)
             self._close_session_file(footer="麦克风打开失败")
             self.stream = None
             self.vad = None
             messagebox.showerror(
                 APP_NAME,
-                f"无法打开麦克风：\n{exc}\n\n请尝试在「麦克风」下拉框换一个设备。",
+                f"无法打开麦克风：\n{error}\n\n"
+                "如果微信等程序正在使用麦克风，请先退出它的语音/通话功能，\n"
+                "或在「个性化设置」中换一个麦克风。",
             )
             self.session_file = None
             return
@@ -634,25 +820,92 @@ class CaptionApp(tk.Tk):
         self.stop_button.configure(state="normal")
         self.clear_button.configure(state="disabled")
         self.device_combobox.configure(state="disabled")
-        self.status_var.set("正在听 · 本机离线")
-        self.status_label.configure(fg=ACCENT)
+        self.status_var.set("正在听 · 切换窗口也会继续")
+        self.status_label.configure(fg=self.colors["accent"])
         self.file_var.set(f"保存：{self.session_file.name}")
 
         self.worker = threading.Thread(
             target=self._worker_loop, name="caption-worker", daemon=True
         )
         self.worker.start()
+        self.watchdog = threading.Thread(
+            target=self._stream_watchdog, name="stream-watchdog", daemon=True
+        )
+        self.watchdog.start()
         if self._stop_after is not None:
             self.after(max(200, int(self._stop_after * 1000)), self._stop_session)
         logging.info("Session started: %s", self.session_file)
 
+    def _open_stream(self) -> str | None:
+        """打开麦克风输入流；成功返回 None，失败返回错误描述。"""
+        try:
+            if self.stream is not None and getattr(self.stream, "active", False):
+                return None
+            if self.stream is not None:
+                try:
+                    self.stream.close()
+                except Exception:
+                    pass
+                self.stream = None
+            stream = sd.InputStream(
+                samplerate=SAMPLE_RATE,
+                channels=1,
+                dtype="float32",
+                blocksize=BLOCKSIZE,
+                callback=self._audio_callback,
+                device=self.input_device,
+            )
+            stream.start()
+            self.stream = stream
+            self.last_audio_time = time.monotonic()
+            return None
+        except Exception as exc:
+            self.stream = None
+            return f"{type(exc).__name__}: {exc}"
+
+    def _stream_watchdog(self) -> None:
+        """后台守护：窗口切换/应用占用导致音频流中断时自动重连，不结束字幕会话。"""
+        guard = StreamGuard(
+            # 流 inactive 或连续 5 秒收不到音频数据（系统假死）都算中断
+            is_active=lambda: self.stream is not None
+            and bool(getattr(self.stream, "active", False))
+            and time.monotonic() - self.last_audio_time < 5.0,
+            reopen=self._open_stream,
+            max_failures=30,
+        )
+        while self.running:
+            time.sleep(1.0)
+            if not self.running:
+                break
+            state = guard.step()
+            if state == "recovered":
+                logging.info("Microphone stream recovered")
+                self.event_queue.put(("stream_recovered", None))
+            elif state == "interrupted":
+                logging.warning(
+                    "Microphone stream interrupted (attempt %s)", guard.failures
+                )
+                self.event_queue.put(("stream_interrupted", guard.failures))
+            elif state == "failed":
+                self.event_queue.put(
+                    (
+                        "error",
+                        "麦克风中断超过 30 秒仍未恢复。\n"
+                        "请关闭占用麦克风的程序（如微信语音、会议软件），\n"
+                        "或在 Windows 声音设置中关闭麦克风「独占模式」，再重新开始字幕。",
+                    )
+                )
+                self._stop_session()
+                return
+
     def _stop_session(self) -> None:
         if not self.running:
             return
+        self.running = False  # 立即置位，防止 watchdog 在停止过程中重开音频流
         self.start_button.configure(state="disabled")
         self.stop_button.configure(state="disabled")
         self.status_var.set("正在结束本次字幕…")
-        self.status_label.configure(fg=WARNING)
+        self.status_label.configure(fg=self.colors["warning"])
 
         if self.stream is not None:
             try:
@@ -670,9 +923,13 @@ class CaptionApp(tk.Tk):
     def _audio_callback(self, indata, frames, time_info, status) -> None:
         if status:
             logging.debug("audio status: %s", status)
-        mono = np.asarray(indata[:, 0], dtype=np.float32).copy()
-        self.current_level = float(np.sqrt(np.mean(mono * mono)))
-        self.audio_queue.put(mono)
+        try:
+            mono = np.asarray(indata[:, 0], dtype=np.float32).copy()
+            self.current_level = float(np.sqrt(np.mean(mono * mono)))
+            self.last_audio_time = time.monotonic()
+            self.audio_queue.put(mono)
+        except Exception:
+            logging.exception("Audio callback failed")
 
     def _worker_loop(self) -> None:
         try:
@@ -696,8 +953,9 @@ class CaptionApp(tk.Tk):
                 else:
                     self._speech_samples = 0
                 # Silero VAD 的 max_speech_duration 在连续说话时不一定硬性切分；
-                # 这里每 6 秒主动收一次，避免一句话拖到十几秒才显示。
-                if speaking and self._speech_samples >= int(SAMPLE_RATE * 6.0):
+                # 按档案设定的间隔主动收一次，避免一句话拖太久才显示。
+                max_segment = self.profile["max_segment_seconds"]
+                if speaking and self._speech_samples >= int(SAMPLE_RATE * max_segment):
                     self.vad.flush()
                     while not self.vad.empty():
                         segment = self.vad.front
@@ -765,7 +1023,8 @@ class CaptionApp(tk.Tk):
         stream = self.recognizer.create_stream()
         stream.accept_waveform(SAMPLE_RATE, audio)
         self.recognizer.decode_stream(stream)
-        return _polish_text(stream.result.text, add_period=False)
+        text = _polish_text(stream.result.text, add_period=False)
+        return apply_replacements(text, self.profile["replacements"])
 
     def _emit_segment(self, samples: np.ndarray) -> None:
         samples = np.asarray(samples, dtype=np.float32)
@@ -807,13 +1066,19 @@ class CaptionApp(tk.Tk):
         try:
             while True:
                 event = self.event_queue.get_nowait()
-                self._handle_event(event)
+                try:
+                    self._handle_event(event)
+                except Exception:
+                    logging.exception("Failed to handle UI event")
         except queue.Empty:
             pass
         except tk.TclError:
             return
 
-        self._update_level()
+        try:
+            self._update_level()
+        except Exception:
+            logging.exception("Failed to update level")
         if not self._closing:
             self.after(80, self._poll_events)
 
@@ -822,19 +1087,25 @@ class CaptionApp(tk.Tk):
         if kind == "model_ready":
             self.model_ready = True
             self.status_var.set("离线模型已就绪")
-            self.status_label.configure(fg=ACCENT)
+            self.status_label.configure(fg=self.colors["accent"])
             self._refresh_start_state()
             if self._autostart:
                 self.after(300, self._start_session)
         elif kind == "model_error":
             self.status_var.set("模型加载失败")
-            self.status_label.configure(fg=DANGER)
+            self.status_label.configure(fg=self.colors["danger"])
             self.start_button.configure(state="disabled")
             messagebox.showerror(
                 APP_NAME,
                 f"离线模型加载失败：\n{event[1]}\n\n"
                 f"请确认模型目录存在：\n{MODEL_DIR}",
             )
+        elif kind == "stream_interrupted":
+            self.status_var.set("麦克风短暂中断，正在自动恢复…")
+            self.status_label.configure(fg=self.colors["warning"])
+        elif kind == "stream_recovered":
+            self.status_var.set("正在听 · 切换窗口也会继续")
+            self.status_label.configure(fg=self.colors["accent"])
         elif kind == "segment":
             timestamp, text = event[1], event[2]
             if self._has_placeholder:
@@ -842,7 +1113,8 @@ class CaptionApp(tk.Tk):
                 self.text.delete("1.0", "end")
                 self._has_placeholder = False
             self.text.configure(state="normal")
-            self.text.insert("end", f"[{timestamp}] ", "time")
+            if self.profile["show_timestamp"]:
+                self.text.insert("end", f"[{timestamp}] ", "time")
             self.text.insert("end", text + "\n", "body")
             self.text.see("end")
             self.text.configure(state="disabled")
@@ -853,10 +1125,10 @@ class CaptionApp(tk.Tk):
             self.speech_active = bool(event[1])
             if self.speech_active:
                 self.speech_var.set("● 正在说话")
-                self.speech_label.configure(fg=ACCENT)
+                self.speech_label.configure(fg=self.colors["accent"])
             else:
                 self.speech_var.set("○ 正在听")
-                self.speech_label.configure(fg=MUTED)
+                self.speech_label.configure(fg=self.colors["muted"])
         elif kind == "count":
             self.count_var.set(f"{event[1]} 段")
         elif kind == "worker_done":
@@ -872,9 +1144,9 @@ class CaptionApp(tk.Tk):
             self.clear_button.configure(state="normal")
             self.device_combobox.configure(state="readonly")
             self.status_var.set("已停止 · 本次字幕已保存")
-            self.status_label.configure(fg=ACCENT)
+            self.status_label.configure(fg=self.colors["accent"])
             self.speech_var.set("○ 待机")
-            self.speech_label.configure(fg=MUTED)
+            self.speech_label.configure(fg=self.colors["muted"])
             self.partial_var.set("")
             if path:
                 self.file_var.set(f"已保存：{Path(path).name}")
@@ -890,7 +1162,8 @@ class CaptionApp(tk.Tk):
             level = min(1.0, max(0.0, self.current_level * 8.0))
             self.level_canvas.coords(self.level_bar, 0, 0, int(180 * level), 16)
             self.level_canvas.itemconfigure(
-                self.level_bar, fill=ACCENT if level > 0.03 else CARD
+                self.level_bar,
+                fill=self.colors["accent"] if level > 0.03 else self.colors["card"],
             )
         except tk.TclError:
             pass
@@ -904,9 +1177,10 @@ class CaptionApp(tk.Tk):
         if chosen:
             self.transcript_dir = Path(chosen)
             self.transcript_dir.mkdir(parents=True, exist_ok=True)
+            self.profile["transcript_dir"] = str(self.transcript_dir)
             self._save_settings()
             self.status_var.set("保存文件夹已更新")
-            self.status_label.configure(fg=ACCENT)
+            self.status_label.configure(fg=self.colors["accent"])
 
     def _open_folder(self) -> None:
         try:
@@ -915,13 +1189,385 @@ class CaptionApp(tk.Tk):
         except Exception as exc:
             messagebox.showerror(APP_NAME, f"无法打开文件夹：\n{exc}")
 
+    # --------------------------------------------------------- personalization
+    def _open_settings(self) -> None:
+        """个性化设置窗口：编辑当前档案，支持新建/重命名/删除与配置包导入导出。"""
+        if self.running:
+            messagebox.showinfo(APP_NAME, "请先停止字幕，再修改个性化设置。")
+            return
+
+        c = self.colors
+        win = tk.Toplevel(self)
+        win.title("个性化设置")
+        win.transient(self)
+        win.grab_set()
+        win.configure(bg=c["bg"])
+        height = min(760, max(560, self.winfo_screenheight() - 80))
+        win.geometry(f"700x{height}")
+        win.minsize(640, 520)
+
+        canvas = tk.Canvas(win, bg=c["bg"], highlightthickness=0)
+        scroll = ttk.Scrollbar(win, orient="vertical", command=canvas.yview, style="Caption.Vertical.TScrollbar")
+        body = tk.Frame(canvas, bg=c["bg"])
+        body.bind("<Configure>", lambda _e: canvas.configure(scrollregion=canvas.bbox("all")))
+        canvas.create_window((0, 0), window=body, anchor="nw")
+        canvas.configure(yscrollcommand=scroll.set)
+        scroll.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+
+        def section(title: str) -> tk.Frame:
+            frame = tk.Frame(body, bg=c["bg"])
+            frame.pack(fill="x", padx=20, pady=(14, 4))
+            tk.Label(
+                frame,
+                text=title,
+                bg=c["bg"],
+                fg=c["accent"],
+                font=(FONT_UI, 13, "bold"),
+            ).pack(anchor="w")
+            return frame
+
+        def btn(parent, text, command, role="normal"):
+            bg, fg = (c["accent"], c["accent_text"]) if role == "start" else (
+                c["button"],
+                c["button_text"],
+            )
+            return tk.Button(
+                parent,
+                text=text,
+                command=command,
+                bg=bg,
+                fg=fg,
+                activebackground=c["card"],
+                disabledforeground="#6b7280",
+                font=(FONT_UI, 11, "bold"),
+                padx=14,
+                pady=6,
+                bd=0,
+                relief="flat",
+                cursor="hand2",
+            )
+
+        # 档案
+        f = section("使用档案（一人一档，词库与保存目录各自独立）")
+        row = tk.Frame(f, bg=c["bg"])
+        row.pack(fill="x", pady=(6, 0))
+        name_var = tk.StringVar(value=self.settings["active_profile"])
+        name_entry = tk.Entry(
+            row,
+            textvariable=name_var,
+            bg=c["card"],
+            fg=c["text"],
+            insertbackground=c["text"],
+            relief="flat",
+            font=(FONT_UI, 11),
+            width=22,
+        )
+        name_entry.pack(side="left", padx=(0, 8))
+        tk.Label(row, text="当前档案", bg=c["bg"], fg=c["muted"]).pack(side="left", padx=(0, 8))
+        btn(row, "新建", lambda: _new_profile(), role="normal").pack(side="left", padx=(0, 6))
+        btn(row, "重命名", lambda: _rename_profile(), role="normal").pack(side="left", padx=(0, 6))
+        btn(row, "删除", lambda: _delete_profile(), role="normal").pack(side="left")
+
+        # 模式与字号
+        f = section("显示模式与字号")
+        mode_var = tk.StringVar(value=self.profile["mode"])
+        row = tk.Frame(f, bg=c["bg"])
+        row.pack(fill="x", pady=(6, 0))
+        for label, value in (("标准模式（信息完整）", "standard"), ("长辈模式（大字极简）", "elder")):
+            tk.Radiobutton(
+                row,
+                text=label,
+                variable=mode_var,
+                value=value,
+                bg=c["bg"],
+                fg=c["text"],
+                selectcolor=c["card"],
+                activebackground=c["bg"],
+                font=(FONT_UI, 11),
+                command=lambda: _on_mode_change(),
+            ).pack(side="left", padx=(0, 18))
+
+        font_var = tk.IntVar(value=self.profile["font_size"])
+        row = tk.Frame(f, bg=c["bg"])
+        row.pack(fill="x", pady=(8, 0))
+        tk.Label(row, text="正文字号", bg=c["bg"], fg=c["muted"]).pack(side="left", padx=(0, 10))
+        for size in FONT_PRESETS:
+            tk.Radiobutton(
+                row,
+                text=f"{size} 号",
+                variable=font_var,
+                value=size,
+                bg=c["bg"],
+                fg=c["text"],
+                selectcolor=c["card"],
+                activebackground=c["bg"],
+                font=(FONT_UI, 11),
+            ).pack(side="left", padx=(0, 12))
+
+        theme_var = tk.StringVar(value=self.profile["theme"])
+        row = tk.Frame(f, bg=c["bg"])
+        row.pack(fill="x", pady=(8, 0))
+        tk.Label(row, text="配色主题", bg=c["bg"], fg=c["muted"]).pack(side="left", padx=(0, 10))
+        for label, value in (("深色", "dark"), ("高对比黑白", "high_contrast"), ("暖色护眼", "warm")):
+            tk.Radiobutton(
+                row,
+                text=label,
+                variable=theme_var,
+                value=value,
+                bg=c["bg"],
+                fg=c["text"],
+                selectcolor=c["card"],
+                activebackground=c["bg"],
+                font=(FONT_UI, 11),
+            ).pack(side="left", padx=(0, 12))
+
+        show_time_var = tk.BooleanVar(value=self.profile["show_timestamp"])
+        show_partial_var = tk.BooleanVar(value=self.profile["show_partial"])
+        topmost_var = tk.BooleanVar(value=self.profile["always_on_top"])
+        row = tk.Frame(f, bg=c["bg"])
+        row.pack(fill="x", pady=(8, 0))
+        for text, var in (
+            ("界面显示时间戳（txt 始终保留）", show_time_var),
+            ("显示实时预览", show_partial_var),
+            ("窗口总在最前", topmost_var),
+        ):
+            tk.Checkbutton(
+                row,
+                text=text,
+                variable=var,
+                bg=c["bg"],
+                fg=c["text"],
+                selectcolor=c["card"],
+                activebackground=c["bg"],
+                font=(FONT_UI, 11),
+            ).pack(side="left", padx=(0, 16))
+
+        # 识别与保存
+        f = section("切句与保存（长辈说话慢可适当调大静音收句）")
+        row = tk.Frame(f, bg=c["bg"])
+        row.pack(fill="x", pady=(6, 0))
+        tk.Label(row, text="静音收句(秒)", bg=c["bg"], fg=c["muted"]).pack(side="left", padx=(0, 6))
+        silence_var = tk.StringVar(value=str(self.profile["vad_silence"]))
+        tk.Entry(row, textvariable=silence_var, bg=c["card"], fg=c["text"], width=6, relief="flat").pack(side="left", padx=(0, 16))
+        tk.Label(row, text="最长切段(秒)", bg=c["bg"], fg=c["muted"]).pack(side="left", padx=(0, 6))
+        max_seg_var = tk.StringVar(value=str(self.profile["max_segment_seconds"]))
+        tk.Entry(row, textvariable=max_seg_var, bg=c["card"], fg=c["text"], width=6, relief="flat").pack(side="left")
+
+        row = tk.Frame(f, bg=c["bg"])
+        row.pack(fill="x", pady=(10, 0))
+        tk.Label(row, text="麦克风", bg=c["bg"], fg=c["muted"]).pack(side="left", padx=(0, 8))
+        device_var = tk.StringVar(value=self.device_var.get())
+        device_box = ttk.Combobox(
+            row,
+            textvariable=device_var,
+            state="readonly",
+            style="Caption.TCombobox",
+            values=[label for _, label in self.devices] or ["未检测到麦克风"],
+            width=38,
+        )
+        device_box.pack(side="left")
+
+        row = tk.Frame(f, bg=c["bg"])
+        row.pack(fill="x", pady=(10, 0))
+        tk.Label(row, text="保存目录", bg=c["bg"], fg=c["muted"]).pack(side="left", padx=(0, 8))
+        dir_var = tk.StringVar(value=str(self.transcript_dir))
+        tk.Entry(row, textvariable=dir_var, bg=c["card"], fg=c["text"], relief="flat", width=42).pack(side="left", padx=(0, 6))
+        btn(row, "选择…", lambda: _choose_dir(), role="normal").pack(side="left")
+
+        # 纠正词库
+        f = section("纠正词库（每行「原词=目标词」，如人名、药名、方言常错词）")
+        words = tk.Text(
+            f,
+            bg=c["text_box"],
+            fg=c["text"],
+            insertbackground=c["text"],
+            relief="flat",
+            height=5,
+            font=(FONT_UI, 11),
+        )
+        words.pack(fill="x", pady=(6, 0))
+        for src, dst in self.profile["replacements"]:
+            words.insert("end", f"{src}={dst}\n")
+
+        # 配置包
+        f = section("配置包（子女可先在自己电脑配好，导出文件发给父母导入；全程离线）")
+        row = tk.Frame(f, bg=c["bg"])
+        row.pack(fill="x", pady=(6, 0))
+        btn(row, "导出当前档案…", self._export_profile, role="normal").pack(side="left", padx=(0, 8))
+        btn(row, "导入配置包…", self._import_profile, role="normal").pack(side="left")
+
+        # 底部按钮
+        footer = tk.Frame(body, bg=c["bg"])
+        footer.pack(fill="x", padx=20, pady=(18, 24))
+        btn(footer, "保存并应用", lambda: _save(), role="start").pack(side="left", padx=(0, 10))
+        btn(footer, "取消", win.destroy, role="normal").pack(side="left")
+
+        def _on_mode_change() -> None:
+            preset = MODE_PRESETS[mode_var.get()]
+            font_var.set(preset["font_size"])
+            theme_var.set(preset["theme"])
+            show_partial_var.set(preset["show_partial"])
+
+        def _load_form() -> None:
+            p = self.profile
+            mode_var.set(p["mode"])
+            font_var.set(p["font_size"])
+            theme_var.set(p["theme"])
+            show_time_var.set(p["show_timestamp"])
+            show_partial_var.set(p["show_partial"])
+            topmost_var.set(p["always_on_top"])
+            silence_var.set(str(p["vad_silence"]))
+            max_seg_var.set(str(p["max_segment_seconds"]))
+            dir_var.set(str(self.transcript_dir))
+            device_var.set(self.device_var.get())
+            words.delete("1.0", "end")
+            for src, dst in p["replacements"]:
+                words.insert("end", f"{src}={dst}\n")
+            name_var.set(self.settings["active_profile"])
+
+        def _collect() -> dict:
+            return sanitize_profile(
+                {
+                    "mode": mode_var.get(),
+                    "font_size": font_var.get(),
+                    "theme": theme_var.get(),
+                    "show_timestamp": show_time_var.get(),
+                    "show_partial": show_partial_var.get(),
+                    "always_on_top": topmost_var.get(),
+                    "vad_silence": silence_var.get(),
+                    "max_segment_seconds": max_seg_var.get(),
+                    "transcript_dir": dir_var.get().strip(),
+                    "device": next(
+                        (idx for idx, label in self.devices if label == device_var.get()),
+                        None,
+                    ),
+                    "replacements": parse_replacements(words.get("1.0", "end")),
+                }
+            )
+
+        def _new_profile() -> None:
+            base = _collect()
+            name = ProfileStore.create(self.settings, name_var.get() + " 副本", base)
+            self._save_settings()
+            self._apply_profile()
+            self._populate_devices()
+            self._refresh_profile_ui()
+            _load_form()
+            logging.info("Profile created: %s", name)
+
+        def _rename_profile() -> None:
+            new_name = ProfileStore.rename(
+                self.settings, self.settings["active_profile"], name_var.get()
+            )
+            if not new_name:
+                messagebox.showwarning(APP_NAME, "请输入不同的档案名。", parent=win)
+                return
+            self.settings["profiles"][new_name] = _collect()
+            self._save_settings()
+            self._apply_profile()
+            self._refresh_profile_ui()
+            _load_form()
+
+        def _delete_profile() -> None:
+            if len(self.settings["profiles"]) <= 1:
+                messagebox.showwarning(APP_NAME, "至少要保留一个档案。", parent=win)
+                return
+            current = self.settings["active_profile"]
+            if not messagebox.askyesno(APP_NAME, f"确定删除档案「{current}」吗？", parent=win):
+                return
+            if not ProfileStore.delete(self.settings, current):
+                return
+            self._save_settings()
+            self._apply_profile()
+            self._populate_devices()
+            self._refresh_profile_ui()
+            _load_form()
+
+        def _choose_dir() -> None:
+            chosen = filedialog.askdirectory(
+                title="选择 txt 保存文件夹",
+                initialdir=dir_var.get() or str(self.transcript_dir),
+                parent=win,
+            )
+            if chosen:
+                dir_var.set(chosen)
+
+        def _save() -> None:
+            self.settings["profiles"][self.settings["active_profile"]] = _collect()
+            self._save_settings()
+            self._apply_profile()
+            self._populate_devices()
+            self._center_window()
+            self._refresh_profile_ui()
+            win.destroy()
+
+    def _export_profile(self) -> None:
+        dest = filedialog.asksaveasfilename(
+            title="导出当前档案配置包",
+            defaultextension=".json",
+            initialfile=f"{self.settings['active_profile']}.caption-profile.json",
+            filetypes=[("配置包 JSON", "*.json")],
+        )
+        if not dest:
+            return
+        try:
+            path = ProfileStore.export_profile(
+                self.settings, self.settings["active_profile"], Path(dest)
+            )
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"导出失败：\n{exc}")
+            return
+        messagebox.showinfo(
+            APP_NAME,
+            f"已导出配置包：\n{path}\n\n"
+            "此文件包含个人配置与纠正词库，请仅交给可信任的家人，不要随意转发。",
+        )
+
+    def _import_profile(self) -> None:
+        src = filedialog.askopenfilename(
+            title="导入配置包",
+            filetypes=[("配置包 JSON", "*.json")],
+        )
+        if not src:
+            return
+        try:
+            name = ProfileStore.import_profile(self.settings, Path(src))
+        except Exception as exc:
+            messagebox.showerror(APP_NAME, f"导入失败：\n{exc}")
+            return
+        self._save_settings()
+        self._refresh_profile_ui()
+        if self.running:
+            messagebox.showinfo(
+                APP_NAME, f"已导入档案「{name}」，停止字幕后即可切换使用。"
+            )
+            return
+        self.store.switch(self.settings, name)
+        self._save_settings()
+        self._apply_profile()
+        self._populate_devices()
+        self._center_window()
+        self._refresh_profile_ui()
+        messagebox.showinfo(
+            APP_NAME,
+            f"已导入并切换到档案「{name}」。\n请确认麦克风选择是否正确。",
+        )
+
     def _show_help(self) -> None:
         messagebox.showinfo(
             "使用说明",
             "1. 点击「开始字幕」，对着麦克风说话。\n"
             "2. 说完一句、停顿约 0.4 秒后，句子会写入字幕区并保存到 txt。\n"
             "3. 连续说话时，下方会显示灰色的「正在识别」，最终结果会进入正文。\n"
-            "4. 每次开始会新建一个 txt，保存在 transcripts 文件夹。\n\n"
+            "4. 每次开始会新建一个 txt，保存在当前档案的保存目录。\n\n"
+            "后台运行：\n"
+            "• 开始字幕后，切到微信、最小化窗口都不会停止，字幕和 txt 会继续。\n"
+            "• 若微信等程序短暂占用麦克风，会自动重连；超过 30 秒仍无法恢复才停止并提示。\n\n"
+            "个性化：\n"
+            "• 点右上角「长辈模式 / 标准模式」一键切换大字极简界面。\n"
+            "• 点「个性化设置」可调字号、主题、切句灵敏度、纠正词库，\n"
+            "  还能新建多个档案并导出/导入配置包给家人离线代配。\n\n"
             "建议：\n"
             "• 面对面 1~2 米，把麦克风靠近说话人。\n"
             "• 会议多人时，优先用外接桌面麦或领夹麦。\n"

@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>离线字幕 · 长辈模式界面预览</title>
+<style>
+  :root {
+    --bg: #000000; --card: #111111; --text_box: #000000; --text: #ffffff;
+    --muted: #e6e6e6; --accent: #ffe600; --accent_dark: #ccb800;
+    --accent_text: #000000; --button: #1a1a1a; --button_text: #ffffff;
+    --stop_text: #ff8a8a; --danger: #ff4d4d; --warning: #ffe600;
+    --time: #d9d9d9; --system: #ffffff;
+    --s-title: 27px; --s-body: 36px; --s-partial: 25px; --s-ui: 16px;
+    --s-time: 19px; --s-system: 25px; --s-small: 15px;
+    --scale: 1;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 20px 24px 40px;
+    background: #f1f5f9; color: #1e293b;
+    font-family: "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  }
+  .page-head { max-width: 1320px; margin: 0 auto 16px; }
+  .page-head h1 { margin: 0 0 6px; font-size: 20px; }
+  .page-head p { margin: 0; font-size: 13px; color: #475569; line-height: 1.6; }
+  .controls {
+    max-width: 1320px; margin: 0 auto 14px; padding: 12px 16px;
+    background: #fff; border: 1px solid #e2e8f0; border-radius: 10px;
+    display: flex; flex-wrap: wrap; gap: 18px; align-items: center;
+    font-size: 13px;
+  }
+  .ctrl-group { display: flex; align-items: center; gap: 8px; }
+  .ctrl-group strong { font-weight: 600; color: #334155; }
+  .ctrl-btn {
+    border: 1px solid #cbd5e1; background: #f8fafc; color: #1e293b;
+    padding: 6px 12px; border-radius: 6px; cursor: pointer; font: inherit;
+  }
+  .ctrl-btn.active { background: #0f172a; color: #fff; border-color: #0f172a; }
+  .stage {
+    max-width: 1320px; margin: 0 auto; overflow: hidden;
+    display: flex; justify-content: center;
+  }
+  .stage-inner {
+    width: calc(1280px * var(--scale));
+    height: calc(860px * var(--scale));
+    position: relative;
+  }
+  .app-window {
+    width: 1280px; height: 860px; transform: scale(var(--scale));
+    transform-origin: top left; background: var(--bg); color: var(--text);
+    border: 1px solid #334155; border-radius: 8px; overflow: hidden;
+    box-shadow: 0 18px 48px rgba(15, 23, 42, .25);
+    display: flex; flex-direction: column;
+  }
+  .win-titlebar {
+    height: 32px; background: #1e293b; color: #e2e8f0;
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 12px; font-size: 12px; flex: none;
+  }
+  .win-buttons { display: flex; gap: 14px; opacity: .8; }
+  .app-header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 18px 26px 10px; flex: none;
+  }
+  .title-box { display: flex; flex-direction: column; }
+  .title-main { font-size: var(--s-title); font-weight: 700; line-height: 1.2; }
+  .title-sub { font-size: var(--s-small); color: var(--muted); margin-top: 2px; }
+  .header-right { display: flex; align-items: center; gap: 8px; }
+  .status-pill {
+    background: var(--card); color: var(--warning);
+    font-size: var(--s-small); padding: 7px 14px; border-radius: 0;
+  }
+  .app-btn {
+    font-family: inherit; font-size: var(--s-ui); font-weight: 700;
+    padding: 8px 16px; border: 0; border-radius: 0; cursor: pointer;
+    background: var(--button); color: var(--button_text);
+  }
+  .app-btn.start { background: var(--accent); color: var(--accent_text); }
+  .app-btn.stop { color: var(--stop_text); }
+  .app-btn:disabled { opacity: .45; cursor: default; }
+  .toolbar {
+    display: flex; align-items: center; gap: 8px;
+    padding: 2px 26px 8px; flex: none;
+  }
+  .extra-tools { display: flex; align-items: center; gap: 8px; flex: 1; }
+  .combo {
+    background: var(--card); color: var(--text); border: 1px solid var(--card);
+    font-size: var(--s-ui); padding: 7px 10px; min-width: 240px; font-family: inherit;
+  }
+  .combo.small { min-width: 120px; }
+  .tool-label { font-size: var(--s-small); color: var(--muted); margin-left: 8px; }
+  .caption-box {
+    flex: 1; margin: 6px 26px 4px; background: var(--text_box);
+    color: var(--text); padding: 18px 22px; overflow-y: auto;
+    font-size: var(--s-body); line-height: 1.75; word-break: break-all;
+  }
+  .caption-line { margin: 0 0 9px; }
+  .ts { color: var(--time); font-size: var(--s-time); margin-right: 4px; }
+  .body-text { color: var(--text); font-size: var(--s-body); }
+  .system-text { color: var(--system); font-size: var(--s-system); line-height: 1.8; }
+  .partial {
+    padding: 0 26px 2px; font-size: var(--s-partial);
+    color: var(--muted); min-height: 10px; flex: none;
+  }
+  .bottom {
+    display: flex; align-items: center; padding: 0 26px 18px;
+    font-size: var(--s-small); color: var(--muted); gap: 18px; flex: none;
+  }
+  .level { width: 180px; height: 16px; background: var(--card); }
+  .level-fill { height: 16px; background: var(--accent); width: 0%; transition: width .25s; }
+  .file-name { margin-left: auto; }
+  .note {
+    max-width: 1320px; margin: 14px auto 0; font-size: 12px; color: #64748b;
+    line-height: 1.7;
+  }
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+<div class="page-head">
+  <h1>离线字幕 · 长辈模式界面预览</h1>
+  <p>按 <code>app.py</code> 与 <code>profile.py</code> 的真实配色、字号公式和控件显隐逻辑渲染（非 Tkinter 实机截图）。可切换模式、字号、主题，或点「开始字幕」看医院问诊场景的逐句显示效果。</p>
+</div>
+
+<div class="controls">
+  <div class="ctrl-group">
+    <strong>模式</strong>
+    <button class="ctrl-btn active" data-mode="elder">长辈模式</button>
+    <button class="ctrl-btn" data-mode="standard">标准模式</button>
+  </div>
+  <div class="ctrl-group">
+    <strong>正文字号</strong>
+    <button class="ctrl-btn" data-size="19">19</button>
+    <button class="ctrl-btn" data-size="28">28</button>
+    <button class="ctrl-btn active" data-size="36">36</button>
+    <button class="ctrl-btn" data-size="48">48</button>
+  </div>
+  <div class="ctrl-group">
+    <strong>主题</strong>
+    <button class="ctrl-btn active" data-theme="high_contrast">高对比黑白</button>
+    <button class="ctrl-btn" data-theme="dark">深色</button>
+    <button class="ctrl-btn" data-theme="warm">暖色护眼</button>
+  </div>
+  <div class="ctrl-group">
+    <strong>界面时间戳</strong>
+    <button class="ctrl-btn" id="ts-toggle">隐藏</button>
+  </div>
+</div>
+
+<div class="stage" id="stage">
+  <div class="stage-inner">
+    <div class="app-window" id="win">
+      <div class="win-titlebar">
+        <span>离线字幕</span>
+        <span class="win-buttons"><span>—</span><span>□</span><span>×</span></span>
+      </div>
+
+      <div class="app-header">
+        <div class="title-box">
+          <div class="title-main">离线字幕</div>
+          <div class="title-sub">本机离线 · 中文语音识别 · 不上传</div>
+        </div>
+        <div class="header-right">
+          <div class="status-pill" id="status">离线模型已就绪</div>
+          <button class="app-btn" id="mode-btn">标准模式</button>
+          <button class="app-btn" id="settings-btn">个性化设置</button>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <button class="app-btn start" id="start-btn">开始字幕</button>
+        <button class="app-btn stop" id="stop-btn" disabled>停止</button>
+        <div class="extra-tools" id="extra">
+          <button class="app-btn">清空</button>
+          <button class="app-btn">打开保存文件夹</button>
+          <span class="tool-label">麦克风</span>
+          <select class="combo"><option>0: 桌面麦克风 (Windows DirectSound)</option></select>
+          <span class="tool-label">档案</span>
+          <select class="combo small"><option>默认</option><option>妈妈·医院</option></select>
+        </div>
+      </div>
+
+      <div class="caption-box" id="caption">
+        <div class="system-text" id="placeholder">
+          点击「开始字幕」，对着麦克风说话。<br />
+          识别结果会实时显示在这里，并自动保存为 txt。<br /><br />
+          小提示：把电脑麦克风靠近说话人；会议时建议外接桌面麦。<br />
+          本程序不联网，模型和识别都在本机。
+        </div>
+      </div>
+
+      <div class="partial" id="partial">正在识别：这个药一天吃几次</div>
+
+      <div class="bottom">
+        <div class="level"><div class="level-fill" id="level"></div></div>
+        <span id="speech">○ 待机</span>
+        <span id="count">0 段</span>
+        <span class="file-name" id="file-name">未开始</span>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="note">
+  说明：Tkinter 实际使用 Microsoft YaHei UI 字体，按钮内边距与预览近似；长辈模式隐藏「清空 / 打开保存文件夹 / 麦克风 / 档案」与灰色实时预览，字号联动公式与 <code>app.py · _font_sizes()</code> 一致。界面默认不显示逐句时间戳，保存的 txt 仍保留 <code>[HH:MM:SS]</code>。
+</div>
+
+<script>
+  const THEMES = {
+    high_contrast: { bg:"#000000", card:"#111111", text_box:"#000000", text:"#ffffff",
+      muted:"#e6e6e6", accent:"#ffe600", accent_dark:"#ccb800", accent_text:"#000000",
+      button:"#1a1a1a", button_text:"#ffffff", stop_text:"#ff8a8a", danger:"#ff4d4d",
+      warning:"#ffe600", time:"#d9d9d9", system:"#ffffff" },
+    dark: { bg:"#0b1220", card:"#1f2937", text_box:"#070d18", text:"#f8fafc",
+      muted:"#94a3b8", accent:"#22c55e", accent_dark:"#15803d", accent_text:"#052e16",
+      button:"#1f2937", button_text:"#e5e7eb", stop_text:"#fca5a5", danger:"#ef4444",
+      warning:"#f59e0b", time:"#64748b", system:"#cbd5e1" },
+    warm: { bg:"#f5efe3", card:"#fffaf0", text_box:"#fffdf7", text:"#1c1917",
+      muted:"#57534e", accent:"#15803d", accent_dark:"#166534", accent_text:"#ffffff",
+      button:"#e7ddc9", button_text:"#1c1917", stop_text:"#b91c1c", danger:"#b91c1c",
+      warning:"#b45309", time:"#78716c", system:"#292524" }
+  };
+  const MODE_PRESETS = {
+    elder: { size: 36, theme: "high_contrast", show_partial: false },
+    standard: { size: 19, theme: "dark", show_partial: true }
+  };
+  const DEMO = [
+    ["10:23:15", "您哪里不舒服？"],
+    ["10:23:19", "我最近耳朵听不清，右边更明显。"],
+    ["10:23:25", "这个药一天吃几次？"],
+    ["10:23:31", "早晚各一次，饭后服用，注意别和降压药一起吃。"],
+    ["10:23:38", "好的，我记一下，麻烦您写下来。"]
+  ];
+
+  const state = { mode: "elder", size: 36, theme: "high_contrast", show_ts: false, timer: null, idx: 0 };
+  const $ = (id) => document.getElementById(id);
+  const root = document.documentElement;
+
+  function sizes(base) {
+    return {
+      title: Math.max(18, Math.floor(base * 0.75)),
+      body: base,
+      partial: Math.max(13, Math.floor(base * 0.72)),
+      ui: Math.max(11, Math.floor(base * 0.46)),
+      time: Math.max(11, Math.floor(base * 0.55)),
+      system: Math.max(13, Math.floor(base * 0.72)),
+      small: Math.max(10, Math.floor(base * 0.42))
+    };
+  }
+
+  function render() {
+    const c = THEMES[state.theme], s = sizes(state.size);
+    for (const [k, v] of Object.entries(c)) root.style.setProperty("--" + k, v);
+    for (const [k, v] of Object.entries(s)) root.style.setProperty("--s-" + k, v + "px");
+
+    const elder = state.mode === "elder";
+    $("extra").classList.toggle("hidden", elder);
+    $("partial").classList.toggle("hidden", elder);
+    $("mode-btn").textContent = elder ? "标准模式" : "长辈模式";
+
+    document.querySelectorAll("[data-mode]").forEach(b => b.classList.toggle("active", b.dataset.mode === state.mode));
+    document.querySelectorAll("[data-size]").forEach(b => b.classList.toggle("active", Number(b.dataset.size) === state.size));
+    document.querySelectorAll("[data-theme]").forEach(b => b.classList.toggle("active", b.dataset.theme === state.theme));
+    $("ts-toggle").classList.toggle("active", state.show_ts);
+    $("ts-toggle").textContent = state.show_ts ? "显示" : "隐藏";
+  }
+
+  function fit() {
+    const scale = Math.min(1, (document.getElementById("stage").clientWidth || 1280) / 1280);
+    root.style.setProperty("--scale", scale);
+  }
+
+  function appendLine(ts, text) {
+    const placeholder = $("placeholder");
+    if (placeholder) placeholder.remove();
+    const div = document.createElement("div");
+    div.className = "caption-line";
+    if (state.show_ts) {
+      const t = document.createElement("span");
+      t.className = "ts"; t.textContent = "[" + ts + "] ";
+      div.appendChild(t);
+    }
+    const b = document.createElement("span");
+    b.className = "body-text"; b.textContent = text;
+    div.appendChild(b);
+    const box = $("caption");
+    box.appendChild(div);
+    box.scrollTop = box.scrollHeight;
+  }
+
+  function stopDemo() {
+    if (state.timer) clearInterval(state.timer);
+    state.timer = null;
+    $("start-btn").disabled = false;
+    $("stop-btn").disabled = true;
+    $("status").textContent = "已停止 · 本次字幕已保存";
+    $("status").style.color = THEMES[state.theme].accent;
+    $("speech").textContent = "○ 待机";
+    $("level").style.width = "0%";
+    $("partial").textContent = "";
+  }
+
+  $("start-btn").onclick = () => {
+    if (state.timer) return;
+    $("caption").innerHTML = "";
+    $("start-btn").disabled = true;
+    $("stop-btn").disabled = false;
+    $("status").textContent = "正在听 · 切换窗口也会继续";
+    $("status").style.color = THEMES[state.theme].accent;
+    $("file-name").textContent = "保存：字幕_20261229_102314.txt";
+    $("speech").textContent = "● 正在说话";
+    $("level").style.width = "62%";
+    state.idx = 0;
+    const showNext = () => {
+      if (state.idx >= DEMO.length) { stopDemo(); return; }
+      const [ts, text] = DEMO[state.idx++];
+      appendLine(ts, text);
+      $("count").textContent = state.idx + " 段";
+      $("partial").textContent = state.idx < DEMO.length ? "正在识别：" + DEMO[state.idx][1].slice(0, 8) : "";
+      $("level").style.width = (35 + ((state.idx * 17) % 50)) + "%";
+    };
+    showNext();
+    state.timer = setInterval(showNext, 1400);
+  };
+  $("stop-btn").onclick = stopDemo;
+  $("mode-btn").onclick = () => {
+    const next = state.mode === "elder" ? "standard" : "elder";
+    state.mode = next;
+    Object.assign(state, MODE_PRESETS[next]);
+    render();
+  };
+  $("settings-btn").onclick = () => alert("真实程序中这里打开「个性化设置」窗口：字号、主题、档案、词库、配置包导入导出。");
+
+  document.querySelectorAll("[data-mode]").forEach(b => b.onclick = () => {
+    state.mode = b.dataset.mode;
+    Object.assign(state, MODE_PRESETS[state.mode]);
+    render();
+  });
+  document.querySelectorAll("[data-size]").forEach(b => b.onclick = () => { state.size = Number(b.dataset.size); render(); });
+  document.querySelectorAll("[data-theme]").forEach(b => b.onclick = () => { state.theme = b.dataset.theme; render(); });
+  $("ts-toggle").onclick = () => { state.show_ts = !state.show_ts; render(); };
+
+  window.addEventListener("resize", fit);
+  render(); fit();
+</script>
+</body>
+</html>
