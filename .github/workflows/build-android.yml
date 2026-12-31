@@ -41,6 +41,12 @@ jobs:
           python scripts/download_models.py
           python android/scripts/prepare_assets.py
 
+      - name: Use stable debug keystore
+        run: |
+          mkdir -p ~/.android
+          echo "${{ secrets.ANDROID_DEBUG_KEYSTORE_BASE64 }}" | base64 -d > ~/.android/debug.keystore
+          chmod 600 ~/.android/debug.keystore
+
       - name: Build release APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
@@ -57,7 +63,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v0.2.0-floating
-          name: 离线字幕 v0.2.0 悬浮版（手机实测）
+          name: 离线字幕 v0.2.0 悬浮版（测试版）
           prerelease: true
           body: |
             Android arm64 悬浮字幕测试版：
@@ -65,4 +71,6 @@ jobs:
             - 可拖动悬浮窗，支持「大字卡 / 细长胶囊」切换
             - 字号 28/36/48、三套配色、展开行数可调
             - 全程离线，txt 自动存到「下载/离线字幕」
+            - 使用与 v0.1.0 相同的测试签名，可直接覆盖安装
+            - 需要允许悬浮窗/通知/后台活动；悬浮窗与后台保活尚未在真机华为上验证
           files: OfflineCaption-v0.2.0-floating-android-arm64.apk

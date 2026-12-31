@@ -13,7 +13,7 @@
 ## 现状
 
 - **Windows 原型 v0.1.0**：可以使用，但仍在早期阶段。
-- **Android 测试版 v0.1.0**：已提供 arm64 APK，适合华为 HarmonyOS 4.x 安装测试。
+- **Android v0.2.0 悬浮版（预发布）**：增加桌面悬浮字幕和前台服务；arm64 APK，适合华为 HarmonyOS 4.x 测试。
 - 中文为主，严格离线，不做说话人分离。
 - 已提供 **Windows 免安装版**（Release 压缩包，不需要安装 Python）；源码版仍需要 Python。
 - 华为 Mate70 已有 Android 测试版；iPhone 16、字幕眼镜是后续目标。
@@ -43,19 +43,20 @@
 
 > Windows 可能弹出「Windows 已保护你的电脑 / 未知发布者」，因为当前 exe 没有代码签名。请先核对 Release 页面的 SHA-256；确认是从本项目下载后，再选择「更多信息 → 仍要运行」。如果不想承担这个风险，可以用源码版自己运行。
 
-## 直接下载（Android 测试版）
+## 直接下载（Android v0.2.0 悬浮版）
 
 华为 Mate70（HarmonyOS 4.x）可安装 Android APK：
 
-- 下载：[OfflineCaption-v0.1.0-android-arm64.apk](https://github.com/hongzhou91/offline-caption/releases/download/v0.1.0/OfflineCaption-v0.1.0-android-arm64.apk)
+- 下载：[OfflineCaption-v0.2.0-floating-android-arm64.apk](https://github.com/hongzhou91/offline-caption/releases/download/v0.2.0-floating/OfflineCaption-v0.2.0-floating-android-arm64.apk)
 - 大小约 243 MB，arm64-v8a，Android 10+（minSdk 29）。
 - 安装时需要允许「安装未知来源应用」；首次启动授予麦克风权限。
+- 悬浮字幕需要允许「显示在其他应用上层/悬浮窗」；后台继续需要允许通知、后台活动，并关闭电池优化。
 - 识别结果自动保存到手机 `下载/离线字幕/字幕_YYYYMMDD_HHMMSS.txt`。
 - 运行时不联网、不保存 wav；模型已打进 APK。
 
 Android 源码和构建说明见 [android/README.md](android/README.md)。
 
-> Android APK 目前使用测试签名（debug key）构建，适合测试；正式发布前会换成独立 release 签名。当前只在 Android 模拟器上验证了模型加载和 VAD+识别自检，**麦克风采集需要在华为手机上实测**。
+> Android APK 目前使用测试签名（debug key）构建，适合测试；正式发布前会换成独立 release 签名。v0.1.0 已在华为手机安装使用；v0.2.0 的悬浮窗和后台保活还需要真机验证。
 
 ![Android 测试界面](docs/screenshot_android.png)
 
